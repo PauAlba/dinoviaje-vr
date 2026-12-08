@@ -82,8 +82,8 @@ function say(text) {
 // ---------- estaciones ----------
 const STATIONS = {
   entrada: { pad: 'PISO_Entrada', text: '¡Hola, explorador! Toca el portal mágico para viajar al pasado.' },
-  oeste: { pad: 'PISO_Oeste', text: 'Llegaste al Triásico y al Jurásico. A tu derecha hay un fósil: ¡límpialo con tu pincel! Y toca a los dinosaurios.' },
-  este: { pad: 'PISO_Este', text: '¡Bienvenido al Cretácico! Toca al Tiranosaurio, si te atreves.' },
+  oeste: { pad: 'PISO_Oeste', text: 'Llegaste al Triásico y al Jurásico. A tu derecha hay un fósil: ¡límpialo con tu pincel! Y toca a los dinosaurios. Si tocas un cartel, se acerca para que lo leas.' },
+  este: { pad: 'PISO_Este', text: '¡Bienvenido al Cretácico! Toca al Tiranosaurio, si te atreves. Toca un cartel para verlo de cerca.' },
   final: { pad: 'PISO_Final', text: 'Los dinosaurios no desaparecieron del todo: ¡las aves son sus descendientes! Toca la pantalla para jugar otra vez.' },
 };
 const ORDER = ['entrada', 'oeste', 'este', 'final'];
@@ -119,7 +119,7 @@ function setMuseumVisible(on) {
 function goTo(name, instant = false) {
   if (busy) return;
   const doIt = () => {
-    current = name; yaw = 0; pitch = -0.1;
+    current = name; yaw = 0; pitch = -0.1; closeViewer(false);
     placeStation(name);
     setMuseumVisible(!(isAR && name === 'entrada'));
     msg.textContent = { entrada: 'Entrada: toca el portal', oeste: 'Triásico y Jurásico', este: 'Cretácico', final: '¡Fin del viaje!' }[name] + '  ·  flechas ← → cambian de estación';
@@ -177,14 +177,51 @@ function brushFossil(amount) {
   }
 }
 
+// ---------- ver un cartel de cerca ----------
+// Al tocar un cartel se acerca frente a la cara; al tocar de nuevo regresa.
+// En Bienvenida y Final, tocar el cartel ya cercano hace su acción (portal / otra vez).
+const VIEW_ACTION = { PANTALLA_Bienvenida: 'portal', PANTALLA_Final: 'final' };
+const viewer = new THREE.Group(); viewer.visible = false; scene.add(viewer);
+const viewerMat = new THREE.MeshBasicMaterial({ transparent: true, depthTest: false, depthWrite: false, toneMapped: false, side: THREE.DoubleSide });
+const cardGeo = new THREE.PlaneGeometry(0.88, 0.55);
+{ const uv = cardGeo.attributes.uv; for (let i = 0; i < uv.count; i++) uv.setY(i, 1 - uv.getY(i)); } // texturas glTF van sin flipY
+const viewerCard = new THREE.Mesh(cardGeo, viewerMat);
+const viewerBack = new THREE.Mesh(new THREE.PlaneGeometry(8, 8), new THREE.MeshBasicMaterial({ color: 0x000000, transparent: true, opacity: 0.45, depthTest: false, depthWrite: false }));
+viewerBack.position.z = -0.05; viewerBack.renderOrder = 50; viewerCard.renderOrder = 51;
+viewerCard.userData = { id: 'viewer' }; viewerBack.userData = { id: 'cerrar' };
+viewer.add(viewerBack, viewerCard);
+let viewerAction = null;
+function blip(up = true) {
+  const a = audio(), t = a.currentTime, o = a.createOscillator(), g = a.createGain();
+  o.type = 'sine'; o.frequency.setValueAtTime(up ? 520 : 780, t); o.frequency.exponentialRampToValueAtTime(up ? 780 : 520, t + 0.12);
+  env(g, t, 0.01, 0.18, 0.18); o.connect(g).connect(a.destination); o.start(t); o.stop(t + 0.2);
+}
+function openViewer(name) {
+  let map = null; nodes[name]?.traverse(o => { if (!map && o.isMesh && o.material.map) map = o.material.map; });
+  if (!map) return;
+  viewerMat.map = map; viewerMat.needsUpdate = true; viewerAction = VIEW_ACTION[name] || null;
+  const cam = renderer.xr.isPresenting ? renderer.xr.getCamera() : camera;
+  const head = new THREE.Vector3(), fwd = new THREE.Vector3();
+  cam.getWorldPosition(head); cam.getWorldDirection(fwd); fwd.y = 0;
+  if (fwd.lengthSq() < 1e-4) fwd.set(0, 0, -1); fwd.normalize();
+  viewer.position.copy(head).addScaledVector(fwd, 0.85); viewer.position.y = head.y - 0.05;
+  viewer.lookAt(head.x, viewer.position.y, head.z);
+  if (!renderer.xr.isPresenting) pitch = -0.05;
+  viewer.userData.pop = 0; viewer.scale.setScalar(0.3); viewer.visible = true;
+  blip(true);
+}
+function closeViewer(sound = true) { if (!viewer.visible) return; viewer.visible = false; viewerAction = null; if (sound) blip(false); }
+
 function onActivate(id) {
+  if (id === 'viewer') { const a = viewerAction; closeViewer(!a); if (a) onActivate(a); return; }
+  if (id === 'cerrar') { closeViewer(); return; }
+  if (id.startsWith('ver:')) { openViewer(id.slice(4)); return; }
   if (id === 'portal') { chime(); goTo('oeste'); }
   else if (id === 'sig_oeste') goTo('este');
   else if (id === 'sig_este') goTo('final');
   else if (id === 'final') restart();
   else if (id === 'fosil') brushFossil(0.34);
   else if (id.startsWith('dino:')) dinoTap(id.slice(5));
-  else if (id.startsWith('ficha:')) { const f = nodes[id.slice(6)]; f.userData.shown = false; f.visible = false; }
 }
 
 // ---------- cargar el museo ----------
@@ -201,7 +238,13 @@ loader.load('museo.glb', (gltf) => {
     if (!p) return;
     const map = o.material.map || o.material.emissiveMap;
     if (map) map.colorSpace = THREE.SRGBColorSpace;
-    o.material = new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.02, side: THREE.DoubleSide, toneMapped: false });
+    const name = (o.material.name || '').replace(/^DV_Pant_/, '');
+    const mat = o.material = new THREE.MeshBasicMaterial({ map, transparent: true, alphaTest: 0.02, side: THREE.DoubleSide, toneMapped: false });
+    // Carteles finales (Figma) en pantallas/<nombre>.png; si falta alguno se queda el del modelo
+    if (name) new THREE.TextureLoader().load('pantallas/' + name + '.png', t => {
+      t.colorSpace = THREE.SRGBColorSpace; t.flipY = false; t.anisotropy = 8;
+      mat.map = t; mat.needsUpdate = true;
+    }, undefined, () => {});
   });
 
   for (const n of Object.keys(nodes)) if (n.startsWith('PANTALLA_Ficha_')) { fichas.push(nodes[n]); nodes[n].visible = false; nodes[n].userData.s0 = nodes[n].scale.clone(); }
@@ -236,13 +279,13 @@ loader.load('museo.glb', (gltf) => {
     m.position.copy(c); m.userData = { id, target: obj }; world.add(m); proxies.push(m);
   };
   addProxy(nodes.PORTAL, 'portal');
-  addProxy(nodes.PANTALLA_Bienvenida, 'portal');
   addProxy(nodes.PANTALLA_Siguiente_Oeste, 'sig_oeste', 0.03);
   addProxy(nodes.PANTALLA_Siguiente_Este, 'sig_este', 0.03);
-  addProxy(nodes.PANTALLA_Final, 'final');
+  for (const n of ['PANTALLA_Bienvenida', 'PANTALLA_Triasico', 'PANTALLA_Jurasico', 'PANTALLA_Cretacico', 'PANTALLA_Final'])
+    if (nodes[n]) addProxy(nodes[n], 'ver:' + n);
   addProxy(nodes.FOSIL, 'fosil', 0.05);
   for (const d of Object.keys(dinos)) addProxy(dinos[d].root, 'dino:' + d);
-  for (const f of fichas) { f.visible = true; addProxy(f, 'ficha:' + f.name); f.visible = false; }
+  for (const f of fichas) { f.visible = true; addProxy(f, 'ver:' + f.name); f.visible = false; }
   pulsing.push(nodes.PANTALLA_Siguiente_Oeste, nodes.PANTALLA_Siguiente_Este, nodes.PANTALLA_Final);
   for (const p of pulsing) p.userData.s0 = p.scale.clone();
   nodes.FOSIL_tierra.userData.s0 = nodes.FOSIL_tierra.scale.clone();
@@ -317,6 +360,7 @@ for (let i = 0; i < 2; i++) {
     audio();
     const h = c.userData.hover;
     if (h) { onActivate(h.userData.id); pulse(c, 0.6, 60); }
+    else closeViewer();
   });
   scene.add(c);
   const grip = renderer.xr.getControllerGrip(i);
@@ -329,6 +373,7 @@ function pulse(c, v, ms) { try { c.userData.source?.gamepad?.hapticActuators?.[0
 
 function visibleChain(o) { for (let p = o; p; p = p.parent) if (!p.visible) return false; return true; }
 function pick() {
+  if (viewer.visible) return raycaster.intersectObjects([viewerCard, viewerBack], false)[0] || null;
   const hits = raycaster.intersectObjects(proxies, false);
   for (const h of hits) if (visibleChain(h.object.userData.target) && visibleChain(world)) return h;
   return null;
@@ -389,7 +434,7 @@ addEventListener('pointerup', e => {
   if (dragging && moved < 6 && !renderer.xr.isPresenting && museo) {
     ndc.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
     raycaster.setFromCamera(ndc, camera);
-    const h = pick(); if (h) onActivate(h.object.userData.id);
+    const h = pick(); if (h) onActivate(h.object.userData.id); else closeViewer();
   }
   dragging = false;
 });
@@ -405,6 +450,7 @@ addEventListener('pointermove', e => {
   }
 });
 addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeViewer();
   const i = ORDER.indexOf(current);
   if (e.key === 'ArrowRight' && i < ORDER.length - 1) goTo(ORDER[i + 1]);
   if (e.key === 'ArrowLeft' && i > 0) goTo(ORDER[i - 1]);
@@ -443,6 +489,7 @@ renderer.setAnimationLoop(() => {
   if (!renderer.xr.isPresenting) camera.rotation.set(pitch, yaw, 0, 'YXZ');
   else { updateControllers(); snapTurn(); updateBrush(); }
   for (const p of pulsing) { const k = 1 + Math.sin(t * 3) * 0.04; p.scale.copy(p.userData.s0).multiplyScalar(k); }
+  if (viewer.visible && viewer.userData.pop < 1) { viewer.userData.pop = Math.min(1, viewer.userData.pop + dt * 5); viewer.scale.setScalar(0.3 + 0.7 * (1 - Math.pow(1 - viewer.userData.pop, 3))); }
   for (const f of fichas) if (f.visible && f.userData.pop < 1) { f.userData.pop = Math.min(1, f.userData.pop + dt * 4); const k = 0.3 + 0.7 * (1 - Math.pow(1 - f.userData.pop, 3)); f.scale.copy(f.userData.s0).multiplyScalar(k); }
   renderer.render(scene, camera);
 });
