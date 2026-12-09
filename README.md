@@ -1,5 +1,7 @@
 # Jurassic Portal (dinoviaje-vr)
 
+**Demo en línea:** [https://paualba.github.io/dinoviaje-vr/](https://paualba.github.io/dinoviaje-vr/) (no requiere instalación)
+
 Experiencia de realidad virtual y aumentada para navegador: un recorrido por un museo de dinosaurios por las eras Triásico, Jurásico y Cretácico, con fichas de cada especie y narración por voz.
 
 ## Características
@@ -14,7 +16,7 @@ Experiencia de realidad virtual y aumentada para navegador: un recorrido por un 
 
 JavaScript (ES modules), Three.js, WebXR, glTF.
 
-## Ejecutar
+## Ejecutar en local
 
 WebXR requiere HTTPS o `localhost`:
 
