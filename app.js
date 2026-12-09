@@ -122,7 +122,7 @@ function goTo(name, instant = false) {
     current = name; yaw = 0; pitch = -0.1; closeViewer(false);
     placeStation(name);
     setMuseumVisible(!(isAR && name === 'entrada'));
-    msg.textContent = { entrada: 'Entrada: toca el portal', oeste: 'Triásico y Jurásico', este: 'Cretácico', final: '¡Fin del viaje!' }[name] + '  ·  flechas ← → cambian de estación';
+    msg.textContent = { entrada: 'Entrada: toca el portal', oeste: 'Triásico y Jurásico', este: 'Cretácico', final: '¡Fin del viaje!' }[name];
     say(STATIONS[name].text);
   };
   if (instant) return doIt();
@@ -298,7 +298,7 @@ loader.load('museo.glb', (gltf) => {
   goTo('entrada', true);
   document.getElementById('load').remove();
   setupXRButtons();
-}, (e) => { if (e.total) document.getElementById('pct').textContent = Math.round(e.loaded / e.total * 100) + '%'; },
+}, (e) => { if (e.total) { const k = Math.round(e.loaded / e.total * 100); document.getElementById('pct').textContent = k + '%'; const b = document.getElementById('pbar'); if (b) b.style.width = k + '%'; } },
   (err) => { document.getElementById('load').textContent = 'No se pudo cargar museo.glb: ' + err.message; });
 
 let fosilBox, fosilHidden = [];
@@ -460,7 +460,7 @@ addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; cam
 // ---------- entrar a VR / passthrough ----------
 async function setupXRButtons() {
   const bAR = document.getElementById('bAR'), bVR = document.getElementById('bVR');
-  if (!navigator.xr) { msg.textContent = 'En la computadora: arrastra para mirar, clic para tocar, ← → para cambiar de estación. Abre esta página en el Quest para la versión VR.'; return; }
+  if (!navigator.xr) return;
   const ar = await navigator.xr.isSessionSupported('immersive-ar').catch(() => false);
   const vr = await navigator.xr.isSessionSupported('immersive-vr').catch(() => false);
   bAR.disabled = !ar; bVR.disabled = !vr;
